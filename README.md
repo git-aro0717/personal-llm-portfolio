@@ -1,80 +1,70 @@
 # Personal LLM System
 
-> このリポジトリは公開専用の匿名化コピーです。元のGit履歴・稼働先URL・資格情報・DBは含みません。新規の1コミットから開始し、元開発環境のタグは継承しません。
+個人の資料を参照しながら質問できる、Python / FastAPIとAWS Lambdaを使ったLLMアプリです。通常のチャットに加え、選んだ文書だけを検索し、回答に出典を表示できます。文書を検索対象から外す際は、外部サービスへの変更要求より先にローカルへ削除状態を記録し、中継を再起動しても対象文書への検索を拒否します。
 
-個人向けLLMアプリを、API設計・AWS配備・認証・文書検索・削除状態管理まで段階的に開発したポートフォリオです。
-既存LLMを学習・開発した作品ではなく、外部LLMを安全に利用する周辺システムの設計と実装を扱います。
+## 開発の目的
 
-**正式基盤はv1.0、公開コピーには開発側で別コミットに分離したv1.1 CSV拡張も含みます。**
-個人用localhost構成であり、一般ユーザー向けの公開Webサービスではありません。
+既存のLLMを使いながら、自分の資料をどこに保存し、どの文書を回答に使い、いつ検索対象から外すかをアプリ側で制御するために開発しました。将来、モデルや機能を追加する際に、画面やHTTP APIを作り直さずに済むよう、入力処理・推論先の選択・外部API連携の責任を分けました。日常的な開発と回帰確認には、資格情報や推論費用が不要なMockを使えます。
 
-## 主な機能と実装範囲
+## 主な機能
 
-| 機能 | 状態・範囲 |
+| 機能 | 公開ソースで確認できる範囲 |
 |---|---|
-| 通常チャット・会話履歴 | 実装済み。OpenAIを利用したAWS経由E2Eを記録済み |
-| 推論先の分離 | Mock / OpenAI / Bedrockアダプター。既定はMock。UIでのモデル選択は未実装 |
-| 文書管理 | PDF・TXT・Markdownの登録・索引状態・選択・関連付け解除 |
-| File Search・出典 | OpenAI標準機能。許可Storeと選択文書IDに限定。架空文書で実E2E確認 |
-| 削除制御 | SQLiteへ開始状態を先行保存。ローカル検索拒否と再起動後の永続性を確認 |
-| CSV拡張（v1.1） | UTF-8/BOM、引用符・セル内改行を検証してTXT化。架空CSVで検索・出典を確認 |
-| 汎用ツール実行・在庫更新 | v0.5に設計資料あり。実装済み機能としては扱わない |
+| チャット・会話履歴 | ブラウザのメモリに履歴を保持し、上限内で次のターンに渡します。 |
+| 推論先・モデルの設定 | `HARNESS_BACKEND`でMock・OpenAI・Bedrockを選択します。実モデルのIDは実行環境で設定します。公開UIにモデル選択画面はありません。 |
+| 文書検索（RAG）・出典表示 | OpenAI File Searchを使い、許可されたVector Store内の選択文書に検索を絞ります。 |
+| 文書管理 | PDF・TXT・Markdown・CSVの登録、索引状態の確認、検索対象の選択、Vector Storeからの関連付け解除に対応します。 |
+| CSV処理 | UTF-8（BOM付きも可）のCSVを検証し、行・列・値を残したTXTに変換して検索に使います。 |
+| 削除状態の管理 | SQLiteに削除開始を記録して検索を拒否し、外部APIの応答と反映確認を別々に管理します。 |
 
-Mockは決定的な応答であり、文脈理解や実API接続の証拠にはしません。
-BedrockアダプターはMock検証済みですが、現資料から実モデル推論の成功は確認できません。
-
-## システム構成
+## 構成と技術選定
 
 ```mermaid
 flowchart LR
-  Browser[ブラウザ localhost] --> Relay[Pythonローカル中継]
-  Relay -->|SigV4 HTTPS| URL[Function URL / AWS_IAM]
-  URL --> Lambda[Lambda ARM64 / Mangum]
-  Lambda --> Backend[FastAPI Backend]
-  Backend --> Harness[Harness 推論先選択]
-  Harness --> OpenAI[OpenAI Responses API]
-  Harness -.-> Mock[Mock]
-  Harness -.-> Bedrock[Bedrock adapter]
-  Relay -->|文書管理| Files[OpenAI Files / Vector Stores]
-  OpenAI -->|File Search| Files
-  Relay --> DB[(ローカルSQLite 削除状態)]
-  Secret[Secrets Manager AWSCURRENT] --> Lambda
+  UI["ブラウザ / HTML・CSS・JavaScript"] --> Relay["localhost中継"]
+  Relay -->|SigV4| Lambda["Function URL / AWS_IAM → Lambda"]
+  Lambda --> API["Mangum → FastAPI"]
+  API --> H["Harness"]
+  H --> OpenAI["OpenAI Responses API"]
+  H --> Mock["Mock"]
+  H --> Bedrock["Bedrockアダプター"]
+  Relay -->|文書管理| Store["OpenAI Files / Vector Stores"]
+  OpenAI -->|File Search| Store
+  Relay --> SQLite[("SQLite / 削除状態")]
 ```
 
-推論はLambda経由、文書登録・一覧・削除はローカル中継からOpenAIへ直接接続します。
-Lambdaへ配備するのは`app/`と依存関係であり、Web UIとSQLiteはローカルに置きます。
-詳細は[アーキテクチャと責任境界](docs/architecture.md)を参照してください。
+図は配備・検証時の経路です。公開版の中継先には例示URLを設定しています。
 
-## 技術スタック
-
-| 分類 | 使用技術 |
+| 技術 | 採用した理由 |
 |---|---|
-| Backend・入力検証 | Python、FastAPI、Pydantic |
-| 推論・文書API通信 | httpx、OpenAI Responses / Files / Vector Stores API |
-| AWS連携 | boto3、SigV4、Lambda、Function URL、Secrets Manager |
-| 配備定義 | AWS SAM / CloudFormation、Docker、Python 3.13 ARM64イメージ |
-| UI | HTML / CSS / JavaScript。表示はtextContentを使用 |
-| 状態管理 | Python標準sqlite3。会話内容のDB保存はしない |
-| テスト | pytest、FastAPI TestClient、Node.js標準テストランナー |
+| Python・FastAPI・Pydantic | HTTP処理と入力の型・容量制限をまとめ、推論先の変更をAPI層から切り離すため。 |
+| Lambda・Mangum・AWS SAM | 同じFastAPIアプリをクラウドでも実行し、実行環境と権限をテンプレートで管理するため。 |
+| HTML・CSS・JavaScriptとlocalhost中継 | 個人PCのブラウザで操作し、AWS署名と外部APIへの接続をPython側で扱うため。 |
+| OpenAI File Search | 独自の検索基盤を運用せずに文書検索と出典表示を組み込むため。文書の外部保存と利用料金が伴います。 |
+| SQLite | 個人PCで削除状態を永続化し、再起動後にも検索可否を判定するため。 |
 
-OpenAIとの通信はhttpxで実装し、OpenAI SDKには依存していません。
+BackendがHTTPと入力検証、Harnessが推論先の選択、アダプターがサービス固有の認証・通信・応答変換を担当します。削除では、DELETEの成功応答を受けた後に個別GETで関連付けの消失を確認します。確認が中断した場合は状態を残し、再起動時の自動再送を避けます。 [構成と状態遷移](docs/architecture.md) · [設計判断とトレードオフ](docs/design-decisions.md)
 
-## 設計判断と制約
+## セキュリティとデータ管理
 
-- BackendはHTTP、Harnessは推論先の選択、アダプターは認証・通信・応答形式を担当します。
-- LLMの回答品質と、システムの許可判定・入力検証・削除制御を分離します。
-- AWS認証情報はboto3標準設定、LambdaのOpenAIキーはSecrets Managerから取得します。ブラウザには渡しません。
-- ローカル中継は127.0.0.1限定。Host/Origin・CSRF検証、固定転送先、リダイレクト禁止を維持します。
-- 履歴はブラウザメモリ内のみ。本文各4,000文字・履歴20件・チャット本文16 KiB、文書は最大5 MiBです。
-- DELETEの成功応答と、GET 404による反映確認を区別します。中断時は未確認として残し、自動でDELETEを再送しません。
-- ローカルSQLiteはLambdaから参照できません。Lambda直接呼び出しには、削除開始直後の拒否を同じ範囲では保証できません。
+- ローカル中継はループバックで待ち受け、Host・OriginとPOSTのCSRFトークンを検証します。配備時のFunction URLはIAM認証を要求し、中継がSigV4で署名します。
+- 公開版の文書アクセス制御は個人利用を前提としたStoreの許可リストと明示的な文書選択です。利用者ごとの割当は後続開発側の対象です。
+- AWS資格情報は中継に留め、LambdaのOpenAIキーはSecrets Managerから取得します。ローカルでOpenAIへ直接接続する処理は環境変数からキーを取得します。
+- チャット本文のリクエストは16 KiBまで、文書は5 MiBまでです。SQLiteが保持するのは削除の制御情報で、会話や文書本文は保存しません。LambdaからローカルSQLiteは参照できないため、削除開始時の即時拒否は中継経由で有効です。
 
-採用理由と代替案は[技術選定・トレードオフ](docs/design-decisions.md)にまとめています。
+[認証・認可と保存先の詳細](docs/architecture.md) · [公開版の匿名化](docs/portfolio/publication-security.md)
 
-## 安全なローカル確認（Mock）
+## 担当範囲とAIの活用
 
-Python環境と依存関係を準備した後、以下は外部LLMやAWSを使わずBackendを確認できます。
-PowerShellの例です。
+私が担当したのは、個人利用の要件と費用・操作範囲の整理、層分離・認証経路・状態管理方式の選定、検証方針と配備・再開条件の判断です。AIを使ってコードやテストを実装・修正し、ログを調査しました。AWSの権限とキー設定は自分で行い、画面で応答と出典を確認し、中継を再起動して削除状態が維持されることを検証しました。 [担当範囲の詳細](docs/portfolio/contributions.md)
+
+## テストと検証
+
+2026-11-27に公開版をオフラインで再検証し、Python 271件、Node.jsのUIテスト10件が成功しました。入力制限、認証情報が使えない場合の処理、タイムアウト、SQLite障害と削除競合、CSV変換を含みます。開発環境の実E2Eでは、AWS経由の会話と架空CSV由来の文書検索・出典、関連付け解除後の検索拒否を確認しました。Bedrockの実モデル推論は確認記録がなく、アダプターを模擬クライアントで検証しています。 [実行条件・再検証結果・実E2E記録](docs/portfolio/verification.md)
+
+## ローカルデモ（Mock）
+
+Pythonの依存関係を準備し、PowerShellで次を実行します。
 
 ```powershell
 python -m venv .venv
@@ -83,63 +73,16 @@ $env:HARNESS_BACKEND = 'mock'
 .\.venv\Scripts\python.exe -B -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-別ターミナルから`POST http://127.0.0.1:8000/chat`へ`{"message":"こんにちは"}`を送信すると、
-`{"response":"Mock: こんにちは"}`が返ります。API仕様は`http://127.0.0.1:8000/docs`で確認できます。
-
-**公開コピーのlocal_webは通信できない`example.invalid`を固定参照します。** Clone直後のオフラインデモには上記Backendを使用し、
-UIから稼働Lambdaには接続しません。`deploy/verify_*.py --execute`は外部操作を含むため無条件に実行しないでください。
-AWS・実API接続には自分の環境設定と利用料金の確認が必要です。
-環境別の配備手順・旧README全文・バックアップは公開コピーから除外しています。
-
-## テストと検証
-
-2026-10-18、`aaca836`のCSV拡張を含むソースに対してオフライン実行しました。
+別のPowerShellから送信します。期待する応答は `{"response":"Mock: hello"}` です。起動中のAPI仕様は `http://127.0.0.1:8000/docs` で確認できます。
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
-node --test tests/ui_history.cjs tests/ui_documents.cjs
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/chat' -ContentType 'application/json' -Body '{"message":"hello"}'
 ```
 
-- Python：**271件成功**、Mangumの既存DeprecationWarningが1件。
-- UI：**10件成功**。外部APIはMock化し、テスト用一時DBを使用。
-- v1.0単独の238 Python / 8 UIは2026-10-17の保存済み結果。今回は再実行していません。
-- 過去の実E2E：通常チャット・履歴・CSV由来TXT検索・出典・detach・再起動後の拒否を確認。
-- 実E2Eは架空データと個人用構成に限定。内部ツール回数・実トークン使用量・請求額は未取得。
+Mockは入力を所定の形式で返します。公開版のWeb UIは `.\.venv\Scripts\python.exe -B -m local_web.server` で起動し、`http://127.0.0.1:8765/` で画面を確認できます。チャット転送先が `example.invalid` のため、クローン直後に応答まで確認できるのは上記のMock APIです。実推論には利用先の資格情報とモデル設定が、実文書検索にはOpenAIキーと許可されたVector Storeが必要です。
 
-[検証結果と証拠の範囲](docs/portfolio/verification.md)に、今回の再実行と過去の記録を分けて記載しています。
+## 公開版の範囲と今後の課題
 
-## ファイル構成
+このリポジトリは、開発版のv1.0基盤とv1.1のCSV拡張を収録した公開スナップショットです。実環境への接続先・資格情報・稼働DB・スクリーンショットは収録していません。後続の開発環境にはCognitoログイン、利用者別認可、DynamoDBによる所有権管理、UIのモデル切替、PWA用アセットの実装と検証記録があります。 [環境別の機能とバージョン](docs/releases/release-organization.md)
 
-```text
-app/                   Backend、Harness、推論アダプター、Lambda入口
-local_web/             localhost UI・SigV4中継・文書管理・SQLite制御
-tests/                 Python / UIのオフラインテスト
-deploy/                限定実API検証用スクリプト・準備資料
-docs/                  設計、履歴、配備・E2E記録、ポートフォリオ資料
-events/chat.json       Lambda用の架空テストイベント
-template.yaml          SAM定義
-Dockerfile.lambda      ARM64 Lambdaイメージ定義
-```
-
-## 開発経緯・AI支援の範囲
-
-v0.1のBackend/Harness分離から、Lambda、SigV4中継、OpenAI、会話履歴、File Search、削除状態永続化へ拡張しました。
-元の開発Gitには7つのコミット単位で記録され、すべての版が個別コミットに分かれているわけではありません。
-[開発履歴](docs/development-history.md)に根拠と不明点を記載しています。
-
-AIによるコード・テスト・資料作成支援を利用しています。
-人間による目的・制約の指定、構成の採用、AWS/IAM・キーの手動設定、課金・削除・配備の承認、
-PowerShell実行や画面での確認と、AIによる実装・調査支援を[担当範囲](docs/portfolio/contributions.md)で区別しています。
-ソースから個々の行の作成者や独立した実装能力を証明するものではありません。
-
-## リリースと今後の改善点
-
-- 元開発環境のv1.0タグは`00a0a52`、CSV拡張は`aaca836`。これらは開発経緯の参照であり、公開Gitには存在しません。
-- [公開版と開発版の関係](docs/releases/release-organization.md)を参照。公開コピーは配備イメージそのものではなく、ここから実環境を復旧する手順は配布していません。
-- モデル選択、利用量の可観測性、依存関係固定・CI、公開サービス向け認証は今後の課題。
-- 文書のプロンプトインジェクション、正確な集計、元ファイルの他用途確認には未解決事項があります。
-- 公開前チェックは[セキュリティ確認](docs/portfolio/publication-security.md)を参照。
-  公開コピーは新規履歴で匿名化済みです。秘密値パターン検査の限界と第三者権利の確認範囲を記録しています。プロジェクトのライセンスは付与していません。
-
-資料の入口は[docs一覧](docs/README.md)。Wantedly・Green向けの短い紹介文は[紹介文案](docs/portfolio/profile-summary.md)に用意しています。
-GitHubへのpush・公開設定変更は実施していません。
+残る課題には、利用量・費用の計測、依存関係の固定とCI、文書に含まれる指示への対策、後続開発での段階的削除とPWA実機インストールの検証があります。業務ツール実行と厳密なCSV集計は設計・拡張の範囲です。 [資料ガイド](docs/README.md)

@@ -1,6 +1,6 @@
 # アーキテクチャと責任境界
 
-2026-10-18、ソースと保存済み配備・E2E記録に基づく。AWSの現在状態は再照会していない。
+公開版が収録するv1.0基盤とv1.1 CSV拡張の構成。図のAWS経路は開発時の配備構成を示す。公開版の中継先は例示URL。
 
 ```mermaid
 flowchart TB
@@ -11,17 +11,17 @@ flowchart TB
     DB[(SQLite / 削除メタデータ)]
     UI --> Relay --> Docs --> DB
   end
-  subgraph AWS[既存AWS環境]
+  subgraph AWS[開発時のAWS配備]
     URL[Function URL / AWS_IAM]
     Entry[Lambda ARM64 / Mangum]
     API[FastAPI / 入力制限]
     Harness[Harness / backend選択]
     Secret[Secrets Manager]
     URL --> Entry --> API --> Harness
-    Secret -->|AWSCURRENT| Harness
+    Secret -->|AWSCURRENT| OpenAIAdapter[OpenAIアダプター]
   end
   Relay -->|固定URL / SigV4 HTTPS| URL
-  Harness --> OpenAI[OpenAI Responses API]
+  Harness --> OpenAIAdapter --> OpenAI[OpenAI Responses API]
   Harness -.-> Mock[Mock adapter]
   Harness -.-> Bedrock[Bedrock adapter]
   Docs -->|固定OpenAIエンドポイント / ローカルキー| Files[Files / Vector Stores]
@@ -40,10 +40,16 @@ flowchart TB
 | `local_web/deletion_store.py` | Store ID + File IDを一意にした削除状態。sqlite3を使用 |
 | `local_web/csv_documents.py` | v1.1の検証・TXT変換。Lambdaイメージには含まない |
 
+## 認証と認可
+
+- localhost中継はループバック接続とHost・Originを検証し、POSTにはセッションCookieとCSRFヘッダーを求める。ブラウザのセッションは個人PC内の操作を守る仕組み。利用者識別や文書の所有権は扱わない。
+- 配備定義ではFunction URLに`AWS_IAM`を指定し、中継はboto3の資格情報を使って要求をSigV4署名する。署名とIAM権限はAWS側で検証される。ローカルで単体起動したFastAPIの`/chat`はこの認証境界の外にあるため、Mockデモはループバックで待ち受ける。
+- SAMではBedrockの呼出権限をBedrockモードに限り、明示したモデル・プロファイル等のARNに絞る。専用Secretの読み取り権限は、OpenAIモードで専用Secretを作成する場合にそのリソースだけへ付与する。既存Secretを参照する構成では、実行ロールに対象Secretの読み取り権限が必要。
+- 許可されたStoreと、リクエストの明示的な文書IDで検索を絞る。利用者別の文書割当とCognito認証は後続版で追加した。 [環境別の機能](releases/release-organization.md)
+
 ## 保存先と検索範囲
 
-会話履歴はブラウザメモリ内。キーはローカル環境変数またはLambdaのSecrets Manager参照。
-文書はOpenAIへ送信・保存される。ブラウザメモリのみという方針は、外部文書保存まで禁止する意味ではない。
+会話履歴はブラウザメモリ内で保持し、チャット要求に含めて送信する。OpenAIキーはローカル環境変数、LambdaではSecrets Managerから取得する。登録した文書はOpenAIへ送信され、FilesとVector Storeで管理される。
 SQLiteには文書本文・会話・キーを保存せず、ID・表示名・削除状態等の制御メタデータを保存する。
 表示名も私的情報になり得るためDB全体を公開対象外とする。
 
@@ -64,12 +70,10 @@ stateDiagram-v2
 元ファイル削除モードでは、他用途不使用の確認と元Filesの404確認も必要。
 実クライアントで他用途不使用を証明できない場合は元ファイル削除を拒否する。
 `complete / detached=true`は元ファイル消去と同義ではない。
-再起動時のDELETE自動再送はしない。ローカル検索は削除記録があれば拒否する。
-同一中継プロセスのロック・DBトランザクションを越える分散排他は実装していない。
-Lambda直接利用ではローカルDBを参照できず、同じ即時拒否保証はない。
+再起動時には既存の削除記録を読み込み、対象文書のローカル検索を拒否する。保留中の削除は利用者が明示的に照合・再開する。
+プロセス内ロックとSQLiteの`BEGIN IMMEDIATE`で、同じDBを使う中継間の検索と削除を直列化する。状態DBが利用できない場合、文書操作は503で停止する。
+LambdaはローカルDBを参照できない。Lambda直接呼び出しと別のDBを使う中継には、ローカルの削除開始状態が共有されない。
 
-## 実装していないもの
+## 拡張時の境界
 
-独自モデル学習、自前のベクトル検索基盤、公開Webログイン、複数ユーザー認可、
-汎用エージェントループ、在庫書換え、UIモデル選択は未実装。
-LLMの回答正確性・文書中の悪意ある指示への完全耐性を保証しない。
+汎用ツール実行と在庫書き換えは[v0.5の設計段階](v0.5-design.md)。文書内の指示への対策と回答の正確性は、検索対象の制限とは別の課題。後続版のモデル選択、利用者別認可、PWAは[環境別の機能とバージョン](releases/release-organization.md)を参照。

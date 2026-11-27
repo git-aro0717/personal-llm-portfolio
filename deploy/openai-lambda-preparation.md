@@ -1,21 +1,21 @@
 # OpenAI Lambda integration preparation
 
-Historical preparation proposal. The observations below predate the approved
-v0.4 rollout; current deployed state and verified inference are recorded in
-README.md under the v0.4 completion record. Policy JSON stays local and is Git-ignored.
+Historical preparation for the v0.4 rollout. Resource names below are examples.
+See the [development history](../docs/development-history.md) for the rollout outcome
+and the [v1.0 E2E record](../docs/deploy/v1.0-e2e-completion.md) for later testing.
 
 ## Observed AWS state
 
-- Stack `personal-llm-system`, Sydney `ap-southeast-2`, `CREATE_COMPLETE`.
-- Function `personal-llm-system-BackendFunction-m0SeYuYWmmnD`, ARM64, 512 MiB,
+- Stack `example-stack` in `ap-southeast-2`, status `CREATE_COMPLETE`.
+- Function `example-backend-function`, ARM64, 512 MiB,
   timeout 300 seconds; currently `HARNESS_BACKEND=mock` and no OpenAI variables.
 - No customer VPC attachment. Normal Lambda networking supports outbound HTTPS;
   actual OpenAI connectivity from Lambda is still untested.
 - Function URL remains AWS_IAM. Local bridge target, SigV4, Host/Origin and CSRF
   validation are unchanged.
-- Lambda execution role `personal-llm-system-BackendFunctionRole-fgcqQAfGvKVf`
+- Lambda execution role `example-backend-execution-role`
   has only AWSLambdaBasicExecutionRole; no secret-read inline policy.
-- CloudFormation execution role `personal-llm-cfn-execution-role` has only
+- CloudFormation execution role `example-cloudformation-execution-role` has only
   AWSCloudFormationFullAccess (`cloudformation:*`); AdministratorAccess is absent.
 - No samconfig file was found in the repository or supplied build directory.
   Recovery settings contain the *old deleted stack ID* and must not be used to
@@ -27,7 +27,7 @@ README.md under the v0.4 completion record. Policy JSON stays local and is Git-i
 ## Template proposal
 
 `CreateOpenAISecret=false` remains the default. Explicitly setting it true adds
-one dedicated Secrets Manager Secret named `personal-llm-system/openai-api-key`.
+one dedicated Secrets Manager Secret named `example-stack/openai-api-key`.
 There is no SecretString or GenerateSecretString in CloudFormation: creation
 produces metadata only, with no usable credential version until the owner enters
 the key privately. The default AWS-managed `aws/secretsmanager` encryption is used.
@@ -46,16 +46,16 @@ granted by this template; the dedicated managed-secret path is recommended.
 
 ## Permission proposals (not applied)
 
-`iam/openai-passrole-proposals.json` is a container with two separate policy
-documents (now three, including DeployerImageUploadPolicy). It is not itself an IAM policy; apply each named child only after
-approval:
+The development environment kept the proposed policies in a separate JSON file.
+The proposal covered three permission scopes. The policy file is outside the public snapshot.
 
-1. DeployerIdentityPolicy -> `personal-llm-dev`: PassRole of the CloudFormation
+1. DeployerIdentityPolicy -> `example-deployer`: PassRole of the CloudFormation
    execution role only to cloudformation.amazonaws.com, if currently absent.
-2. CloudFormationExecutionRolePolicy -> `personal-llm-cfn-execution-role`:
+2. CloudFormationExecutionRolePolicy -> `example-cloudformation-execution-role`:
    PassRole of the existing Lambda execution role only to lambda.amazonaws.com;
    read/write its inline policies; create/describe/tag the one dedicated secret.
    The six `?` characters match only Secrets Manager's generated ARN suffix.
+3. DeployerImageUploadPolicy: image upload to the specified ECR repository.
 
 The template itself adds the runtime GetSecretValue policy to the Lambda role.
 CloudFormation does not need to receive or read the API key to build that policy.
@@ -101,7 +101,7 @@ sam build
 ```
 
 After approvals, use SAM deploy with `--no-execute-changeset`, explicit
-`--stack-name personal-llm-system --region ap-southeast-2`, the existing execution
+`--stack-name example-stack --region ap-southeast-2`, the existing execution
 role ARN, `--capabilities CAPABILITY_IAM`, and the existing repository mapping:
 
 ```text

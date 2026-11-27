@@ -1,19 +1,14 @@
 # 資料ガイド
 
-この公開版は匿名化コピーであり、元開発Gitの履歴・タグ・資格情報・実データを継承しない。
-
-| 内容 | 資料 |
+| 知りたいこと | 資料 |
 |---|---|
-| 全体の概要とMock起動 | [README](../README.md) |
-| 構成図と責任境界 | [アーキテクチャ](architecture.md) |
-| 技術選定・代替案 | [設計判断](design-decisions.md) |
-| 開発経緯 | [開発履歴](development-history.md) |
-| 自動テストと過去E2E | [検証結果](portfolio/verification.md) |
-| 人間とAIの担当 | [担当範囲](portfolio/contributions.md) |
-| 紹介文案 | [Wantedly・Green向け](portfolio/profile-summary.md) |
-| 公開範囲・除外ファイル | [ファイル一覧](portfolio/publication-file-list.md) |
-| 匿名化・検査結果 | [公開前チェック](portfolio/publication-security.md) |
-| 第三者著作物・依存ライブラリ | [権利確認](portfolio/third-party-review.md) |
-| 元環境との差異 | [公開版の範囲](releases/release-organization.md) |
+| プロジェクト概要・機能・Mockデモ | [README](../README.md) |
+| 処理経路、責任境界、認証、削除状態 | [アーキテクチャ](architecture.md) |
+| 技術選定の理由と障害対応 | [設計判断](design-decisions.md) |
+| 開発の経緯と設計の変化 | [開発履歴](development-history.md) · [v0.6時点の開発記録](portfolio/development-report-v0.6.md) |
+| 自動テストと実環境での検証 | [検証結果](portfolio/verification.md) · [v1.0 E2E](deploy/v1.0-e2e-completion.md) · [CSV検索E2E](e2e/v1.1/file-search-resume-20261017-result.md) |
+| 本人の担当範囲とAIの活用 | [担当範囲](portfolio/contributions.md) · [プロフィール向け紹介文](portfolio/profile-summary.md) |
+| 公開版、後続開発、バージョンの関係 | [環境別の機能とバージョン](releases/release-organization.md) |
+| 公開資料に含むデータと依存ライブラリ | [匿名化](portfolio/publication-security.md) · [初回公開時のファイル一覧](portfolio/publication-file-list.md) · [第三者著作物・依存ライブラリ](portfolio/third-party-review.md) |
 
-配備・E2Eの要約は作成当時の履歴資料。環境固有のコマンド、元のGit refs、バックアップを使った復旧手順は配布しない。
+配備・E2E資料には、各検証時点での結果と当時残っていた課題を掲載しています。 [実環境検証の時系列](portfolio/verification.md#実環境での検証記録)
